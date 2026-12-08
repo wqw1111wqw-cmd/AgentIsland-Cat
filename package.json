@@ -1,0 +1,12 @@
+{
+  "name": "agent-island",
+  "version": "2.1.0",
+  "description": "AgentIsland — Minimalist AI Task Status Dynamic Island & Multi-Agent Hub for Windows",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^35.0.0"
+  }
+}
