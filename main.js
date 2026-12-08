@@ -203,6 +203,7 @@ function createWindow() {
 
   mainWindow = new BrowserWindow({
     title: '',
+    icon: path.join(__dirname, 'assets', 'icon.png'),
     x: initX,
     y: initY,
     width: winW,
@@ -393,6 +394,7 @@ if (!gotLock) {
     settings.approvalPort = actualPort;
 
     const verifyArg = process.argv.find((a) => a.startsWith('--verify-shots='));
+    const recordDemoArg = process.argv.find((a) => a.startsWith('--record-demo='));
     createWindow();
     createTray();
 
@@ -438,7 +440,16 @@ if (!gotLock) {
     ipcMain.handle('get-snapshot', () => lastSnapshot || pushSnapshot());
     ipcMain.handle('refresh-now', () => pushSnapshot());
     ipcMain.handle('get-settings', () => settings);
-    ipcMain.handle('save-settings', (_e, patch) => saveSettings(patch));
+    ipcMain.handle('save-settings', (_e, patch) => {
+      if (recordDemoArg) {
+        settings = Object.assign({}, settings, patch);
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('settings-updated', settings);
+        }
+        return settings;
+      }
+      return saveSettings(patch);
+    });
     ipcMain.handle('get-shortcut-status', () => shortcutStatus);
     ipcMain.handle('get-displays', () =>
       screen.getAllDisplays().map((d, i) => ({
@@ -569,7 +580,7 @@ if (!gotLock) {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
     });
 
-    if (!verifyArg) {
+    if (!verifyArg && !recordDemoArg) {
       setTimeout(() => pushSnapshot(), 250);
       pollTimer = setInterval(() => pushSnapshot(), 4000);
     }
@@ -778,6 +789,9 @@ if (!gotLock) {
           await mainWindow.webContents.executeJavaScript(`document.querySelector('.tab-btn[data-tab="settings"]')?.click()`);
           await wait(220);
           fs.writeFileSync(path.join(outDir, '05_settings_sand.png'), (await mainWindow.webContents.capturePage()).toPNG());
+          await mainWindow.webContents.executeJavaScript(`document.querySelector('.tab-btn[data-tab="tools"]')?.click()`);
+          await wait(220);
+          fs.writeFileSync(path.join(outDir, '06_toolbox_sand.png'), (await mainWindow.webContents.capturePage()).toPNG());
 
           // Capture Full-mode collapsed bar in Radius Sand with lyric preview
           mainWindow.webContents.send('snapshot-updated', makeVirtualSnapshot('idle'));
@@ -868,6 +882,157 @@ if (!gotLock) {
           report.totalFrames = fIdx;
           report.shortcutStatus = shortcutStatus;
           fs.writeFileSync(path.join(outDir, 'verify_report.json'), JSON.stringify(report, null, 2), 'utf8');
+        } finally {
+          app.quit();
+        }
+      });
+    }
+
+    // ==================== ONE-TAKE LIVE INTERACTION RECORDER (--record-demo=<dir>) ====================
+    if (recordDemoArg) {
+      const outDir = recordDemoArg.slice('--record-demo='.length);
+      const framesDir = path.join(outDir, 'frames');
+      fs.mkdirSync(framesDir, { recursive: true });
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const nowTs = Date.now();
+      const mkHeatmap = (seed = 1) => {
+        const cells = [];
+        for (let i = 0; i < 196; i++) {
+          const v = i > 150 ? ((i * 37 * seed) % 5) * 420000 : ((i * 19 * seed) % 4 === 0 ? 120000 : 0);
+          cells.push({ date: `2026-11-${String((i % 28) + 1).padStart(2, '0')}`, value: v, level: v === 0 ? 0 : Math.min(4, Math.ceil(v / 420000)) });
+        }
+        return { weeks: 28, cells, months: [{ weekIndex: 0, label: '6月' }, { weekIndex: 5, label: '7月' }, { weekIndex: 10, label: '8月' }, { weekIndex: 15, label: '9月' }, { weekIndex: 20, label: '10月' }, { weekIndex: 24, label: '11月' }] };
+      };
+      const demoSnap = {
+        updatedAt: nowTs,
+        activeCount: 2,
+        stalledCount: 0,
+        providers: {
+          codex: {
+            id: 'codex', name: 'Codex', available: true, online: true,
+            quota: { quotaState: 'live', remainingPercent: 72, usedPercent: 28, resetLabel: '4天12时重置', resetShort: '4天重置', periodLabel: '每周额度', planLabel: 'Pro Plan', syncedAt: nowTs - 120000, secondaryState: 'live', secondaryRemaining: 88, secondaryResetLabel: '3时40分重置' },
+            burnRate: { label: '按今日强度约 3.8 天见底' },
+            stats: { tokens1d: 1450000, tokens30d: 21800000, tokensTotal: 48200000, cost1d: 1.92, cost30d: 16.40, dailyCosts: [0.6, 1.4, 2.2, 2.8, 0.5, 0.9, 1.7, 2.4, 3.1, 0.4, 0.8, 1.5, 2.1, 2.9, 0.6, 1.1, 1.8, 2.5, 3.0, 0.7] },
+            heatmap: mkHeatmap(1)
+          },
+          antigravity: {
+            id: 'antigravity', name: 'Antigravity', available: true, online: true,
+            quota: { quotaState: 'unsynced', remainingPercent: null, usedPercent: null, resetLabel: '仅本地会话统计', periodLabel: '本地统计', planLabel: 'Antigravity', syncedAt: nowTs - 60000 },
+            stats: { tokens1d: 690000, tokens30d: 4800000, tokensTotal: 11200000, cost1d: 0.45, cost30d: 4.10, dailyCosts: [0.3, 0.6, 0.9, 1.1, 0.4, 0.8, 1.3, 0.5, 0.9, 1.2, 0.7, 1.0, 1.4, 0.6, 0.8, 1.1, 0.9, 1.3, 1.5, 0.5] },
+            heatmap: mkHeatmap(2)
+          },
+          workbuddy: { id: 'workbuddy', name: 'WorkBuddy', available: true, online: true, quota: { quotaState: 'live', remainingPercent: 86, usedPercent: 14, resetLabel: '正常同步', periodLabel: '月度积分', planLabel: 'Pro', creditsUsed: 24.5, syncedAt: nowTs - 90000 }, stats: { tokens1d: 320000, tokens30d: 2900000, tokensTotal: 6400000, cost1d: 1.2, cost30d: 24.5, dailyCosts: new Array(20).fill(0.9) }, heatmap: mkHeatmap(3) },
+          claude: { id: 'claude', name: 'Claude Code', available: true, online: false, quota: { quotaState: 'unsynced', remainingPercent: null, usedPercent: null, resetLabel: '仅本地统计', periodLabel: '本地统计', planLabel: 'Claude Code', syncedAt: nowTs - 180000 }, stats: { tokens1d: 180000, tokens30d: 1200000, tokensTotal: 2600000, cost1d: 0.2, cost30d: 1.8, dailyCosts: new Array(20).fill(0.3) }, heatmap: mkHeatmap(4) },
+          api: { id: 'api', name: 'DeepSeek', available: false, online: false, quota: { quotaState: 'disconnected', remainingPercent: null }, stats: { tokens1d: 0, tokens30d: 0, tokensTotal: 0, cost1d: 0, cost30d: 0, dailyCosts: new Array(20).fill(0) }, heatmap: mkHeatmap(1) }
+        },
+        overview: { mvp: { name: 'Codex' }, tokens1d: 2640000, tokens30d: 30700000, tokensTotal: 68400000, cost1d: 2.57, cost30d: 22.30, dailyCosts: [0.9, 1.8, 2.9, 3.6, 0.8, 1.4, 2.5, 3.2, 4.1, 0.9, 1.3, 2.2, 3.0, 3.8, 1.0, 1.6, 2.6, 3.4, 4.2, 1.1], heatmap: mkHeatmap(1) },
+        sessions: [
+          { id: 'v-run-1', provider: 'codex', providerLabel: 'Codex', title: '优化多显示器 DPI 缩放与透明区鼠标穿透', status: 'thinking', updatedAt: nowTs - 15000, model: 'gpt-5-codex', tokens: 128400, cwd: 'D:\\Projects\\AgentIsland', lastCommand: 'npm run verify:dpi', detailMarkdown: '已完成多显示器工作区坐标校准，透明区域已开启鼠标事件穿透，正在复核 125% 与 150% 缩放。', summary: '正在执行多屏 DPI 校验' },
+          { id: 'v-run-2', provider: 'antigravity', providerLabel: 'Antigravity', title: '接入 Windows SMTC 毫秒级同步歌词引擎', status: 'thinking', updatedAt: nowTs - 42000, model: 'Gemini 2.5 Pro', tokens: 64200, cwd: 'D:\\Projects\\AgentIsland', lastCommand: 'node src/systemService.js', detailMarkdown: '已打通网易云与 LRCLIB 双源歌词同步与本地 LRU 缓存。', summary: '实时歌词时间轴校准中' },
+          { id: 'v-done-1', provider: 'workbuddy', providerLabel: 'WorkBuddy', title: '生成高定三色主题配色方案（曜石黑/瓷釉白/暖砂金）', status: 'completed', updatedAt: nowTs - 480000, model: 'Claude Sonnet', tokens: 41200, cwd: 'D:\\Projects\\AgentIsland', detailMarkdown: '三套高定主题全部验收通过。', summary: '已完成' }
+        ]
+      };
+
+      mainWindow.webContents.once('did-finish-load', async () => {
+        const timeline = [];
+        let fIdx = 0;
+        let curX = 370, curY = 240;
+
+        const getRect = async (sel) => {
+          return await mainWindow.webContents.executeJavaScript(`(() => {
+            const el = document.querySelector(${JSON.stringify(sel)});
+            if (!el) return null;
+            const r = el.getBoundingClientRect();
+            return { cx: Math.round(r.left + r.width / 2), cy: Math.round(r.top + r.height / 2) };
+          })()`);
+        };
+
+        const captureStep = async (count, targetX, targetY, stage, zoom = 1.0, clickAtIdx = -1, onClickSel = null, delayMs = 45) => {
+          const sx = curX, sy = curY;
+          for (let i = 0; i < count; i++) {
+            const prog = count > 1 ? i / (count - 1) : 1;
+            const ease = prog * prog * (3 - 2 * prog);
+            curX = Math.round(sx + (targetX - sx) * ease);
+            curY = Math.round(sy + (targetY - sy) * ease);
+            let clicked = false;
+            if (i === clickAtIdx && onClickSel) {
+              clicked = true;
+              await mainWindow.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(onClickSel)})?.click()`);
+              await wait(30);
+            }
+            const png = (await mainWindow.webContents.capturePage()).toPNG();
+            const fname = `f_${String(fIdx++).padStart(4, '0')}.png`;
+            fs.writeFileSync(path.join(framesDir, fname), png);
+            timeline.push({ frame: fname, cx: curX, cy: curY, clicked, zoom, stage });
+            await wait(delayMs);
+          }
+        };
+
+        try {
+          await wait(500);
+          // 1. Start in Radius Sand Full-Mode Collapsed with live lyrics rolling!
+          settings = { ...DEFAULT_SETTINGS, theme: 'vivid', topBarMode: 'full', privacyMode: false, hoverExpand: false, showQuotaPill: true };
+          mainWindow.webContents.send('settings-updated', settings);
+          mainWindow.webContents.send('snapshot-updated', { ...demoSnap, activeCount: 0, sessions: demoSnap.sessions.map((s) => ({ ...s, status: 'completed' })) });
+          await wait(300);
+          await mainWindow.webContents.executeJavaScript(`(() => { const t = document.getElementById('collapsedTitle'); if (t) { t.classList.add('is-lyric'); t.textContent = '♪ 爱不说满到自己快淹灭'; } document.getElementById('collapsedMediaBtns')?.classList.remove('hidden'); document.getElementById('collapsedEq')?.classList.remove('hidden'); })()`);
+          const barR = (await getRect('#collapsedBar')) || { cx: 370, cy: 28 };
+          await captureStep(26, barR.cx - 40, barR.cy + 6, 'lyrics', 1.65);
+          // Real live lyric line transition!
+          await mainWindow.webContents.executeJavaScript(`(() => { const t = document.getElementById('collapsedTitle'); if (t) { t.textContent = '♪ 那是无法解释矛盾的死结'; t.classList.remove('lyric-pop'); void t.offsetWidth; t.classList.add('lyric-pop'); } })()`);
+          await captureStep(22, barR.cx, barR.cy, 'lyrics', 1.72, 16, '#collapsedBar');
+
+          // 2. Expanded -> Tasks Hub with live running sessions + open Detail Drawer!
+          mainWindow.webContents.send('snapshot-updated', demoSnap);
+          await wait(200);
+          const taskR = (await getRect('.session-card[data-sess-id="v-run-1"]')) || { cx: 320, cy: 175 };
+          await captureStep(22, taskR.cx, taskR.cy, 'tasks', 1.15, 14, '.session-card[data-sess-id="v-run-1"]');
+          await captureStep(26, 480, 405, 'detail', 1.42);
+          await mainWindow.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
+          await wait(120);
+
+          // 3. Click Usage tab -> Zoom into 5h/weekly quota & click Daily/Weekly/Cumulative heatmap!
+          const usageBtn = (await getRect('.seg-btn[data-tab="usage"]')) || { cx: 180, cy: 48 };
+          await captureStep(18, usageBtn.cx, usageBtn.cy, 'usage', 1.12, 10, '.seg-btn[data-tab="usage"]');
+          await captureStep(22, 320, 265, 'usage_quota', 1.42);
+          const hmWk = (await getRect('[data-hm="weekly"]')) || { cx: 560, cy: 480 };
+          await captureStep(18, hmWk.cx, hmWk.cy, 'usage_hm', 1.52, 10, '[data-hm="weekly"]');
+          const hmCum = (await getRect('[data-hm="cumulative"]')) || { cx: 605, cy: 480 };
+          await captureStep(18, hmCum.cx, hmCum.cy, 'usage_hm', 1.52, 10, '[data-hm="cumulative"]');
+          const hmDay = (await getRect('[data-hm="daily"]')) || { cx: 515, cy: 480 };
+          await captureStep(14, hmDay.cx, hmDay.cy, 'usage_hm', 1.25, 8, '[data-hm="daily"]');
+
+          // 4. Click Toolbox tab -> Start real Pomodoro countdown!
+          const toolBtn = (await getRect('.seg-btn[data-tab="tools"]')) || { cx: 235, cy: 48 };
+          await captureStep(16, toolBtn.cx, toolBtn.cy, 'tools', 1.12, 10, '.seg-btn[data-tab="tools"]');
+          const pomoBtn = (await getRect('#btnPomoToggle')) || { cx: 470, cy: 365 };
+          await captureStep(26, pomoBtn.cx, pomoBtn.cy, 'tools_pomo', 1.38, 10, '#btnPomoToggle');
+
+          // 5. Click Settings tab -> Real live click Obsidian -> Porcelain -> Radius Sand themes!
+          const setBtn = (await getRect('.seg-btn[data-tab="settings"]')) || { cx: 295, cy: 48 };
+          await captureStep(16, setBtn.cx, setBtn.cy, 'themes', 1.12, 10, '.seg-btn[data-tab="settings"]');
+          const thBlk = (await getRect('.theme-opt[data-theme="black"]')) || { cx: 190, cy: 175 };
+          await captureStep(20, thBlk.cx, thBlk.cy, 'theme_black', 1.28, 8, '.theme-opt[data-theme="black"]');
+          const thWht = (await getRect('.theme-opt[data-theme="white"]')) || { cx: 370, cy: 175 };
+          await captureStep(20, thWht.cx, thWht.cy, 'theme_white', 1.28, 8, '.theme-opt[data-theme="white"]');
+          const thSnd = (await getRect('.theme-opt[data-theme="vivid"]')) || { cx: 545, cy: 175 };
+          await captureStep(20, thSnd.cx, thSnd.cy, 'theme_sand', 1.28, 8, '.theme-opt[data-theme="vivid"]');
+
+          // 6. Click Tasks + Privacy Mode -> trigger pending approval -> show masked anti-blind-approval!
+          const tskBtn = (await getRect('.seg-btn[data-tab="tasks"]')) || { cx: 130, cy: 48 };
+          await captureStep(12, tskBtn.cx, tskBtn.cy, 'privacy', 1.10, 8, '.seg-btn[data-tab="tasks"]');
+          const privBtn = (await getRect('#btnPrivacy')) || { cx: 560, cy: 48 };
+          await captureStep(14, privBtn.cx, privBtn.cy, 'privacy', 1.28, 8, '#btnPrivacy');
+          const demoAppr = approvalServer.createApproval({ type: 'command', provider: 'codex', title: '执行生产环境部署脚本', command: 'rm -rf /tmp/build && deploy --prod', cwd: 'D:\\SecretProject', isDemo: true, isDangerous: true });
+          await wait(120);
+          await captureStep(26, 560, 210, 'privacy_appr', 1.38);
+          approvalServer.resolveApproval(demoAppr.id, { decision: 'approve', scope: 'once' });
+
+          // 7. Collapse smoothly back to minimal capsule!
+          const colBtn = (await getRect('#btnCollapse')) || { cx: 625, cy: 48 };
+          await captureStep(20, colBtn.cx, colBtn.cy, 'outro_collapse', 1.05, 8, '#btnCollapse');
+
+          fs.writeFileSync(path.join(outDir, 'timeline.json'), JSON.stringify({ frames: timeline }, null, 2), 'utf8');
         } finally {
           app.quit();
         }
